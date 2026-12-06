@@ -73,6 +73,7 @@ public final class SlideshowEngine {
         intervalMs = prefs.intervalSeconds() * 1000;
         view.setTransitionMs(TRANSITION_MS);
         view.setClockVisible(prefs.clock());
+        view.setPhotoInfoVisible(prefs.photoInfo());
         cache = new ScaledCache(context);
         io = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "slideshow-io");
@@ -250,7 +251,7 @@ public final class SlideshowEngine {
 
     private void presentAndContinue(PhotoDecoder.Frame frame) {
         view.hideMessage();
-        view.showFrame(frame.main, frame.blur, shownAnything);
+        view.showFrame(frame.main, frame.blur, frame.meta, shownAnything);
         shownAnything = true;
         scheduleAdvance();
         preloadNext();

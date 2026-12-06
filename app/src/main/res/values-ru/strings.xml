@@ -49,6 +49,8 @@
     <string name="section_screen">ЭКРАН</string>
     <string name="clock_title">Часы</string>
     <string name="clock_desc">Текущее время справа снизу</string>
+    <string name="photo_info_title">Дата и модель снимка</string>
+    <string name="photo_info_desc">Дата съёмки и модель смартфона из EXIF, слева снизу</string>
 
     <!-- maintenance -->
     <string name="section_maintenance">ОБСЛУЖИВАНИЕ</string>

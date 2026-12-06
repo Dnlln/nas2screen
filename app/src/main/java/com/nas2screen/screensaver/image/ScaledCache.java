@@ -27,6 +27,9 @@ public final class ScaledCache {
     private static final long MIN_FREE_BYTES = 400L * 1024 * 1024;
     private static final int JPEG_QUALITY = 88;
     private static final long STALE_SPOOL_MS = 60L * 60 * 1000;
+    private static final String META_EXT = ".meta";
+    /** Bump when the cache layout changes: version 2 stores EXIF next to the image. */
+    private static final int KEY_VERSION = 2;
 
     private final File dir;
     private final File spoolDir;
@@ -45,7 +48,8 @@ public final class ScaledCache {
 
     /** Stable cache key; includes the screen size so the cache follows the TV. */
     public static String key(String kind, String id, long size, long modified, int width, int height) {
-        String raw = kind + '|' + id + '|' + size + '|' + modified + '|' + width + 'x' + height;
+        String raw = KEY_VERSION + "|" + kind + '|' + id + '|' + size + '|' + modified
+                + '|' + width + 'x' + height;
         try {
             MessageDigest digest = MessageDigest.getInstance("SHA-1");
             byte[] hash = digest.digest(raw.getBytes("UTF-8"));
@@ -76,6 +80,44 @@ public final class ScaledCache {
 
     public File newSpool() throws IOException {
         return File.createTempFile("photo", ".tmp", spoolDir);
+    }
+
+    /** Remembers the EXIF caption (date + model) of a cached photo. */
+    public void storeMeta(String key, String encoded) {
+        if (encoded == null) {
+            return;
+        }
+        File file = new File(dir, key + META_EXT);
+        try (OutputStream out = new FileOutputStream(file)) {
+            out.write(encoded.getBytes("UTF-8"));
+        } catch (Throwable t) {
+            Diag.w(TAG, "cannot store photo metadata", t);
+        }
+    }
+
+    /** Returns {@code null} when this cache entry has no metadata stored. */
+    public String loadMeta(String key) {
+        File file = new File(dir, key + META_EXT);
+        if (!file.isFile()) {
+            return null;
+        }
+        try {
+            byte[] data = new byte[(int) Math.min(4096, Math.max(0, file.length()))];
+            try (java.io.InputStream in = new java.io.FileInputStream(file)) {
+                int offset = 0;
+                while (offset < data.length) {
+                    int read = in.read(data, offset, data.length - offset);
+                    if (read < 0) {
+                        break;
+                    }
+                    offset += read;
+                }
+                return new String(data, 0, offset, "UTF-8");
+            }
+        } catch (Throwable t) {
+            Diag.w(TAG, "cannot read photo metadata", t);
+            return null;
+        }
     }
 
     /** Writes the (already scaled) bitmap into the cache; failures are ignored. */
@@ -160,8 +202,15 @@ public final class ScaledCache {
                 break;
             }
             long length = file.length();
+            String name = file.getName();
             if (file.delete()) {
                 total -= length;
+                if (name.endsWith(".jpg") || name.endsWith(".png")) {
+                    int dot = name.lastIndexOf('.');
+                    File meta = new File(dir, name.substring(0, dot) + META_EXT);
+                    //noinspection ResultOfMethodCallIgnored
+                    meta.delete();
+                }
             }
         }
         knownBytes = total;

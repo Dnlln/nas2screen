@@ -70,11 +70,13 @@ public final class SettingsActivity extends Activity {
     private EditText intervalField;
     private Row shuffleRow;
     private Row clockRow;
+    private Row photoInfoRow;
     private Row cacheRow;
     private TextView lastErrorValue;
 
     private boolean shuffle;
     private boolean clockOn;
+    private boolean photoInfoOn;
     private int lastInterval = Prefs.DEFAULT_INTERVAL;
 
     private ExecutorService background;
@@ -250,6 +252,16 @@ public final class SettingsActivity extends Activity {
         });
         content.addView(clockRow);
         attachFocus(clockRow, null);
+
+        photoInfoRow = Row.create(this, getString(R.string.photo_info_title),
+                getString(R.string.photo_info_desc));
+        photoInfoRow.setOnClickListener(v -> {
+            photoInfoOn = !photoInfoOn;
+            prefs.setPhotoInfo(photoInfoOn);
+            updateToggle(photoInfoRow, photoInfoOn);
+        });
+        content.addView(photoInfoRow);
+        attachFocus(photoInfoRow, null);
 
         // --------------------------------------------------------- maintenance
         content.addView(sectionHeader(getString(R.string.section_maintenance)));
@@ -472,8 +484,10 @@ public final class SettingsActivity extends Activity {
 
         shuffle = prefs.shuffle();
         clockOn = prefs.clock();
+        photoInfoOn = prefs.photoInfo();
         updateToggle(shuffleRow, shuffle);
         updateToggle(clockRow, clockOn);
+        updateToggle(photoInfoRow, photoInfoOn);
 
         applySourceVisibility();
         updateFolderValue();

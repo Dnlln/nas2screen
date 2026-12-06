@@ -49,6 +49,8 @@
     <string name="section_screen">SCREEN</string>
     <string name="clock_title">Clock</string>
     <string name="clock_desc">Current time in the bottom right corner</string>
+    <string name="photo_info_title">Photo date and camera</string>
+    <string name="photo_info_desc">Taken date and phone model from EXIF, bottom left</string>
 
     <!-- maintenance -->
     <string name="section_maintenance">MAINTENANCE</string>

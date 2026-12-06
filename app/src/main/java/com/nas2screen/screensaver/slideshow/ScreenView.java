@@ -12,9 +12,15 @@ import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.TextView;
 
+import com.nas2screen.screensaver.image.PhotoMeta;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
 /**
  * The screen of the slideshow: blurred background, two cross fading photo layers,
- * a message panel and the clock.
+ * a message panel, the clock and the photo caption.
  *
  * <p>Photos are shown with {@code FIT_CENTER}, so they keep their proportions and
  * are never cropped or stretched. The background is the same photo blurred at
@@ -25,6 +31,7 @@ public final class ScreenView extends FrameLayout {
     private final ImageView[] mains = new ImageView[2];
     private final ImageView[] blurs = new ImageView[2];
     private final ClockView clock;
+    private final CaptionView caption;
     private final LinearLayout messagePanel;
     private final TextView messageTitle;
     private final TextView messageText;
@@ -95,6 +102,9 @@ public final class ScreenView extends FrameLayout {
 
         clock = new ClockView(context);
         addView(clock, fill());
+
+        caption = new CaptionView(context);
+        addView(caption, fill());
     }
 
     public void setTransitionMs(int ms) {
@@ -105,7 +115,13 @@ public final class ScreenView extends FrameLayout {
         clock.setClockVisible(visible);
     }
 
-    public void showFrame(Bitmap main, Bitmap blur, boolean animate) {
+    /** Shows or hides the EXIF caption (bottom left). */
+    public void setPhotoInfoVisible(boolean visible) {
+        caption.setCaptionVisible(visible);
+    }
+
+    public void showFrame(Bitmap main, Bitmap blur, PhotoMeta meta, boolean animate) {
+        caption.setCaption(formatTakenDate(meta), meta == null ? "" : meta.model);
         completeFade();
         int incoming = 1 - front;
 
@@ -182,6 +198,7 @@ public final class ScreenView extends FrameLayout {
         messagePanel.setVisibility(VISIBLE);
         messagePanel.bringToFront();
         clock.bringToFront();
+        caption.bringToFront();
     }
 
     public void hideMessage() {
@@ -206,7 +223,19 @@ public final class ScreenView extends FrameLayout {
         frontMain = null;
         frontBlur = null;
         clock.stopTicking();
+        caption.setCaption("", "");
+        caption.stopTicking();
         hideMessage();
+    }
+
+    /** "1 августа 2026" in Russian, "1 August 2026" in English. */
+    private String formatTakenDate(PhotoMeta meta) {
+        if (meta == null || !meta.hasDate()) {
+            return "";
+        }
+        Locale locale = getResources().getConfiguration().getLocales().get(0);
+        SimpleDateFormat format = new SimpleDateFormat("d MMMM yyyy", locale);
+        return format.format(new Date(meta.takenAtMillis));
     }
 
     private static void recycle(Bitmap bitmap) {

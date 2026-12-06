@@ -170,6 +170,15 @@ public final class Prefs {
         prefs.edit().putBoolean("clock", value).apply();
     }
 
+    /** EXIF caption in the bottom left corner: date taken and camera model. */
+    public boolean photoInfo() {
+        return prefs.getBoolean("photo_info", true);
+    }
+
+    public void setPhotoInfo(boolean value) {
+        prefs.edit().putBoolean("photo_info", value).apply();
+    }
+
     // ------------------------------------------------------------ diagnostics
 
     public String lastError() {

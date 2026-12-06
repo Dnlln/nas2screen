@@ -6,7 +6,6 @@ import android.graphics.Paint;
 import android.graphics.RectF;
 import android.os.Handler;
 import android.os.Looper;
-import android.util.TypedValue;
 import android.view.View;
 
 import java.text.SimpleDateFormat;
@@ -16,14 +15,12 @@ import java.util.Locale;
 /**
  * 24 hour clock in the bottom right corner.
  *
- * <p>The text slowly drifts inside a +/-20 px box (two incommensurate periods,
- * about five and seven minutes) so it never burns into the panel.
+ * <p>The text slowly drifts inside a +/-20 px box (see {@link ScreenDrift}) so it
+ * never burns into the panel; the photo caption moves with the same phase.
  */
 public final class ClockView extends View {
 
     private static final long TICK_MS = 1000L;
-    private static final long PERIOD_X_MS = 300_000L;   // 5 min
-    private static final long PERIOD_Y_MS = 420_000L;   // 7 min
 
     private final Paint textPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint backgroundPaint = new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -51,8 +48,7 @@ public final class ClockView extends View {
         setFocusable(false);
 
         float density = getResources().getDisplayMetrics().density;
-        driftAmplitude = Math.max(20f, TypedValue.applyDimension(
-                TypedValue.COMPLEX_UNIT_DIP, 14f, getResources().getDisplayMetrics()));
+        driftAmplitude = ScreenDrift.amplitude(density);
 
         textPaint.setColor(0xFFFFFFFF);
         textPaint.setTextAlign(Paint.Align.LEFT);
@@ -116,8 +112,8 @@ public final class ClockView extends View {
         float baseline = baseBottom - metrics.descent;
 
         long time = System.currentTimeMillis();
-        float dx = driftAmplitude * (float) Math.sin(2 * Math.PI * (time % PERIOD_X_MS) / PERIOD_X_MS);
-        float dy = driftAmplitude * (float) Math.cos(2 * Math.PI * (time % PERIOD_Y_MS) / PERIOD_Y_MS);
+        float dx = ScreenDrift.dx(time, driftAmplitude);
+        float dy = ScreenDrift.dy(time, driftAmplitude);
 
         canvas.save();
         canvas.translate(dx, dy);

@@ -12,6 +12,7 @@ import android.graphics.Shader;
 import android.view.View;
 import android.view.View.MeasureSpec;
 
+import com.nas2screen.screensaver.image.PhotoMeta;
 import com.nas2screen.screensaver.slideshow.ScreenView;
 import com.nas2screen.screensaver.ui.SettingsActivity;
 
@@ -25,6 +26,8 @@ import org.robolectric.annotation.GraphicsMode;
 
 import java.io.File;
 import java.io.FileOutputStream;
+import java.text.SimpleDateFormat;
+import java.util.Locale;
 
 /**
  * Renders the real screens into PNG files so the layout can be reviewed without a
@@ -32,7 +35,7 @@ import java.io.FileOutputStream;
  */
 @RunWith(RobolectricTestRunner.class)
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
-@Config(sdk = 28, qualifiers = "w1920dp-h1080dp-mdpi")
+@Config(sdk = 28, qualifiers = "ru-rRU-w1920dp-h1080dp-mdpi")
 public class ScreenshotTest {
 
     private static final int WIDTH = 1920;
@@ -43,7 +46,8 @@ public class ScreenshotTest {
         Prefs prefs = Prefs.get(RuntimeEnvironment.getApplication());
         prefs.setSourceType(Prefs.SOURCE_LOCAL);
         prefs.setLocalPath("/storage/emulated/0/DCIM/Camera",
-                "Internal storage / DCIM/Camera");
+                RuntimeEnvironment.getApplication().getString(R.string.browser_internal)
+                        + " / DCIM/Camera");
         prefs.setIntervalSeconds(15);
 
         SettingsActivity activity = Robolectric.buildActivity(SettingsActivity.class)
@@ -76,7 +80,12 @@ public class ScreenshotTest {
         Bitmap photo = fakePhoto(1600, 1200);
         Bitmap background = fakePhoto(240, 180);
         view.setClockVisible(true);
-        view.showFrame(photo, background, false);
+        view.setPhotoInfoVisible(true);
+        // 1 August 2026, 12:00 local time; model as written by the phone
+        long taken = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+                .parse("2026:08:01 12:00:00").getTime();
+        view.showFrame(photo, background,
+                new PhotoMeta(taken, "HUAWEI LMR-LX9"), false);
 
         Bitmap bitmap = draw(view);
         write(bitmap, "screenshot-slideshow.png");

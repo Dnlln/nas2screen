@@ -1,13 +1,17 @@
 package com.nas2screen.screensaver;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.os.Looper;
+import android.view.View;
 import android.view.ViewGroup;
 
+import com.nas2screen.screensaver.image.PhotoMeta;
+import com.nas2screen.screensaver.slideshow.CaptionView;
 import com.nas2screen.screensaver.slideshow.ScreenView;
 import com.nas2screen.screensaver.slideshow.SlideshowEngine;
 import com.nas2screen.screensaver.ui.SettingsActivity;
@@ -71,11 +75,11 @@ public class UiSmokeTest {
 
         Bitmap first = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
         Bitmap firstBlur = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
-        view.showFrame(first, firstBlur, false);
+        view.showFrame(first, firstBlur, PhotoMeta.EMPTY, false);
 
         Bitmap second = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
         Bitmap secondBlur = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
-        view.showFrame(second, secondBlur, false);
+        view.showFrame(second, secondBlur, PhotoMeta.EMPTY, false);
 
         assertTrue("old photo must be released", first.isRecycled());
         assertTrue("old background must be released", firstBlur.isRecycled());
@@ -86,6 +90,48 @@ public class UiSmokeTest {
         view.clear();
         assertTrue(second.isRecycled());
         assertTrue(secondBlur.isRecycled());
+    }
+
+    @Test
+    public void captionAppearsOnlyWhenExifHasData() {
+        Activity host = Robolectric.buildActivity(Activity.class).setup().get();
+        ScreenView view = new ScreenView(host);
+
+        Bitmap photo = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
+        Bitmap blur = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+        // date + model -> caption visible
+        view.showFrame(photo, blur, new PhotoMeta(1_785_585_600_000L, "HUAWEI LMR-LX9"), false);
+        View caption = captionOf(view);
+        assertNotNull(caption);
+        assertEquals(View.VISIBLE, caption.getVisibility());
+
+        // nothing in EXIF -> no caption, the photo stays clean
+        Bitmap photo2 = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
+        Bitmap blur2 = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+        view.showFrame(photo2, blur2, PhotoMeta.EMPTY, false);
+        assertEquals(View.GONE, caption.getVisibility());
+
+        // the user switch hides it even when EXIF has data
+        Bitmap photo3 = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
+        Bitmap blur3 = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+        view.setPhotoInfoVisible(false);
+        view.showFrame(photo3, blur3, new PhotoMeta(1_785_585_600_000L, "HUAWEI"), false);
+        assertEquals(View.GONE, caption.getVisibility());
+
+        view.setPhotoInfoVisible(true);
+        assertEquals(View.VISIBLE, caption.getVisibility());
+
+        view.clear();
+    }
+
+    private static View captionOf(ScreenView view) {
+        for (int i = 0; i < view.getChildCount(); i++) {
+            View child = view.getChildAt(i);
+            if (child instanceof CaptionView) {
+                return child;
+            }
+        }
+        return null;
     }
 
     @Test

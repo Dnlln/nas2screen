@@ -36,11 +36,13 @@ public final class PhotoDecoder {
         public final PhotoRef ref;
         public final Bitmap main;
         public final Bitmap blur;
+        public final PhotoMeta meta;
 
-        Frame(PhotoRef ref, Bitmap main, Bitmap blur) {
+        Frame(PhotoRef ref, Bitmap main, Bitmap blur, PhotoMeta meta) {
             this.ref = ref;
             this.main = main;
             this.blur = blur;
+            this.meta = meta == null ? PhotoMeta.EMPTY : meta;
         }
 
         public long bytes() {
@@ -87,6 +89,7 @@ public final class PhotoDecoder {
                 boxWidth, boxHeight);
 
         Bitmap main = null;
+        PhotoMeta meta = PhotoMeta.EMPTY;
         File cached = cache.get(key);
         if (cached != null) {
             main = decodeFile(cached);
@@ -94,6 +97,8 @@ public final class PhotoDecoder {
                 Diag.w(TAG, "cached copy unreadable, dropping it: " + cached.getName());
                 //noinspection ResultOfMethodCallIgnored
                 cached.delete();
+            } else {
+                meta = PhotoMeta.decode(cache.loadMeta(key));
             }
         }
 
@@ -103,9 +108,12 @@ public final class PhotoDecoder {
                 spool = cache.newSpool();
                 long bytes = copyTo(source.open(ref), spool);
                 Diag.i(TAG, "fetched " + ref.name + " (" + (bytes / 1024) + " KB)");
+                // EXIF is read from the original, the cached copy has no metadata
+                meta = PhotoMeta.read(spool);
                 main = decodeFile(spool);
                 if (main != null) {
                     cache.store(key, main);
+                    cache.storeMeta(key, meta.encode());
                 }
             } catch (IOException e) {
                 throw new SourceException(SourceException.Reason.IO,
@@ -132,7 +140,7 @@ public final class PhotoDecoder {
             blur = null;
             Diag.w(TAG, "no memory for blurred background", e);
         }
-        return new Frame(ref, main, blur);
+        return new Frame(ref, main, blur, meta);
     }
 
     // ------------------------------------------------------------------ decode
