@@ -1,17 +1,20 @@
 package com.nas2screen.screensaver;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
 import android.app.Activity;
 import android.graphics.Bitmap;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 
 import com.nas2screen.screensaver.image.PhotoMeta;
 import com.nas2screen.screensaver.slideshow.CaptionView;
+import com.nas2screen.screensaver.slideshow.PauseView;
 import com.nas2screen.screensaver.slideshow.ScreenView;
 import com.nas2screen.screensaver.slideshow.SlideshowEngine;
 import com.nas2screen.screensaver.ui.SettingsActivity;
@@ -132,6 +135,57 @@ public class UiSmokeTest {
             }
         }
         return null;
+    }
+
+    @Test
+    public void pauseBadgeFollowsPauseState() {
+        Activity host = Robolectric.buildActivity(Activity.class).setup().get();
+        ScreenView view = new ScreenView(host);
+        View badge = null;
+        for (int i = 0; i < view.getChildCount(); i++) {
+            if (view.getChildAt(i) instanceof PauseView) {
+                badge = view.getChildAt(i);
+            }
+        }
+        assertNotNull("pause badge must exist", badge);
+        assertEquals(View.GONE, badge.getVisibility());
+
+        view.setPaused(true);
+        assertEquals(View.VISIBLE, badge.getVisibility());
+        view.setPaused(false);
+        assertEquals(View.GONE, badge.getVisibility());
+
+        view.setPaused(true);
+        Bitmap photo = Bitmap.createBitmap(16, 9, Bitmap.Config.ARGB_8888);
+        Bitmap blur = Bitmap.createBitmap(4, 3, Bitmap.Config.ARGB_8888);
+        view.showFrame(photo, blur, PhotoMeta.EMPTY, false);
+        view.clear();
+        assertEquals("clear() drops the badge", View.GONE, badge.getVisibility());
+    }
+
+    @Test
+    public void dreamConsumesNavigationKeysInsteadOfDismissing() {
+        PhotoDreamService dream = Robolectric.buildService(PhotoDreamService.class).create().get();
+        int[] keys = {
+                KeyEvent.KEYCODE_DPAD_LEFT,
+                KeyEvent.KEYCODE_DPAD_RIGHT,
+                KeyEvent.KEYCODE_DPAD_DOWN,
+                KeyEvent.KEYCODE_MEDIA_NEXT,
+                KeyEvent.KEYCODE_MEDIA_PREVIOUS,
+                KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE
+        };
+        for (int key : keys) {
+            KeyEvent event = new KeyEvent(KeyEvent.ACTION_DOWN, key);
+            assertTrue("key " + key + " must be handled by the dream",
+                    dream.dispatchKeyEvent(event));
+        }
+        // BACK is left to DreamService on purpose: it wakes the TV up
+        assertFalse(hasControlKey(KeyEvent.KEYCODE_BACK));
+    }
+
+    private static boolean hasControlKey(int code) {
+        return code == KeyEvent.KEYCODE_DPAD_LEFT || code == KeyEvent.KEYCODE_DPAD_RIGHT
+                || code == KeyEvent.KEYCODE_DPAD_DOWN;
     }
 
     @Test

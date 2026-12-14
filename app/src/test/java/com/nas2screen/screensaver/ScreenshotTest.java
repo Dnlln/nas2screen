@@ -97,6 +97,22 @@ public class ScreenshotTest {
         view.clear();
     }
 
+    @Test
+    public void pausedScreen() throws Exception {
+        Activity host = Robolectric.buildActivity(Activity.class).setup().get();
+        ScreenView view = new ScreenView(host);
+        view.setClockVisible(true);
+        view.setPhotoInfoVisible(true);
+        long taken = new SimpleDateFormat("yyyy:MM:dd HH:mm:ss", Locale.US)
+                .parse("2026:04:14 09:05:00").getTime();
+        view.showFrame(fakePhoto(1600, 1200), fakePhoto(240, 180),
+                new PhotoMeta(taken, "HUAWEI LMR-LX9"), false);
+        view.setPaused(true);
+        view.showHint(host.getString(R.string.controls_hint));
+        write(draw(view), "screenshot-paused.png");
+        view.clear();
+    }
+
     private Bitmap draw(View view) {
         view.measure(MeasureSpec.makeMeasureSpec(WIDTH, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(HEIGHT, MeasureSpec.EXACTLY));

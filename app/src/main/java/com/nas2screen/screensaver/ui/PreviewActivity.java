@@ -25,6 +25,7 @@ public final class PreviewActivity extends Activity {
 
     private ScreenView screenView;
     private SlideshowEngine engine;
+    private boolean hintShown;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -87,6 +88,42 @@ public final class PreviewActivity extends Activity {
             return true;
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (engine != null && event.getAction() == KeyEvent.ACTION_DOWN
+                && event.getRepeatCount() == 0) {
+            switch (event.getKeyCode()) {
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                case KeyEvent.KEYCODE_MEDIA_PREVIOUS:
+                    engine.showPrevious();
+                    showHintOnce();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_RIGHT:
+                case KeyEvent.KEYCODE_MEDIA_NEXT:
+                    engine.showNext();
+                    showHintOnce();
+                    return true;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE:
+                case KeyEvent.KEYCODE_HEADSETHOOK:
+                    engine.togglePause();
+                    showHintOnce();
+                    return true;
+                default:
+                    break;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+
+    private void showHintOnce() {
+        if (hintShown || screenView == null) {
+            return;
+        }
+        hintShown = true;
+        screenView.showHint(getString(R.string.controls_hint));
     }
 
     private void hideSystemUi() {

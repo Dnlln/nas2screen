@@ -3,6 +3,8 @@ package com.nas2screen.screensaver.slideshow;
 import android.content.Context;
 import android.graphics.Bitmap;
 import android.graphics.Color;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.View;
@@ -32,9 +34,14 @@ public final class ScreenView extends FrameLayout {
     private final ImageView[] blurs = new ImageView[2];
     private final ClockView clock;
     private final CaptionView caption;
+    private final PauseView pause;
+    private final TextView hintView;
+    private final Handler hintHandler = new Handler(Looper.getMainLooper());
     private final LinearLayout messagePanel;
     private final TextView messageTitle;
     private final TextView messageText;
+
+    private final Runnable hideHint = this::hideHintNow;
 
     private int front = 0;
     private int fading = -1;
@@ -105,6 +112,23 @@ public final class ScreenView extends FrameLayout {
 
         caption = new CaptionView(context);
         addView(caption, fill());
+
+        pause = new PauseView(context);
+        addView(pause, fill());
+
+        hintView = new TextView(context);
+        hintView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14f);
+        hintView.setTextColor(0xE6FFFFFF);
+        hintView.setGravity(Gravity.CENTER);
+        hintView.setBackgroundResource(com.nas2screen.screensaver.R.drawable.bg_panel);
+        int hintPadX = dp(16);
+        int hintPadY = dp(10);
+        hintView.setPadding(hintPadX, hintPadY, hintPadX, hintPadY);
+        hintView.setVisibility(GONE);
+        LayoutParams hintParams = new LayoutParams(
+                LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.CENTER_HORIZONTAL);
+        hintParams.topMargin = dp(28);
+        addView(hintView, hintParams);
     }
 
     public void setTransitionMs(int ms) {
@@ -118,6 +142,33 @@ public final class ScreenView extends FrameLayout {
     /** Shows or hides the EXIF caption (bottom left). */
     public void setPhotoInfoVisible(boolean visible) {
         caption.setCaptionVisible(visible);
+    }
+
+    /** Shows or hides the pause badge (bottom center). */
+    public void setPaused(boolean paused) {
+        pause.setPaused(paused);
+        if (paused) {
+            pause.bringToFront();
+        }
+    }
+
+    /** Short lived hint at the top of the screen, e.g. the remote key map. */
+    public void showHint(CharSequence text) {
+        hintHandler.removeCallbacks(hideHint);
+        hintView.animate().cancel();
+        hintView.setText(text);
+        hintView.setAlpha(1f);
+        hintView.setVisibility(VISIBLE);
+        hintView.bringToFront();
+        hintHandler.postDelayed(hideHint, 4000L);
+    }
+
+    private void hideHintNow() {
+        hintView.animate().cancel();
+        hintView.animate().alpha(0f).setDuration(400).withEndAction(() -> {
+            hintView.setVisibility(GONE);
+            hintView.setAlpha(1f);
+        }).start();
     }
 
     public void showFrame(Bitmap main, Bitmap blur, PhotoMeta meta, boolean animate) {
@@ -199,6 +250,7 @@ public final class ScreenView extends FrameLayout {
         messagePanel.bringToFront();
         clock.bringToFront();
         caption.bringToFront();
+        pause.bringToFront();
     }
 
     public void hideMessage() {
@@ -225,6 +277,10 @@ public final class ScreenView extends FrameLayout {
         clock.stopTicking();
         caption.setCaption("", "");
         caption.stopTicking();
+        pause.setPaused(false);
+        pause.stopTicking();
+        hintHandler.removeCallbacks(hideHint);
+        hintView.setVisibility(GONE);
         hideMessage();
     }
 

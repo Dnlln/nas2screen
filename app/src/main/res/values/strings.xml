@@ -69,6 +69,7 @@
     <!-- preview -->
     <string name="preview">Preview</string>
     <string name="preview_hint">MENU — settings · BACK — exit</string>
+    <string name="controls_hint">← → photos · ↓ pause · BACK exit</string>
     <string name="nav_hint">Use the D-pad to move, OK to select</string>
 
     <!-- errors -->

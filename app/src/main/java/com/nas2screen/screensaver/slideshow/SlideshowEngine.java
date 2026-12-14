@@ -13,6 +13,7 @@ import com.nas2screen.screensaver.image.ScaledCache;
 import com.nas2screen.screensaver.source.PhotoRef;
 import com.nas2screen.screensaver.source.PhotoSource;
 import com.nas2screen.screensaver.source.Playlist;
+import com.nas2screen.screensaver.source.SlideHistory;
 import com.nas2screen.screensaver.source.SourceException;
 import com.nas2screen.screensaver.source.SourceFactory;
 import com.nas2screen.screensaver.source.SourceSpec;
@@ -25,6 +26,10 @@ import java.util.concurrent.Executors;
 /**
  * Runs the infinite slideshow: keeps at most two decoded frames in memory, one
  * photo preloaded ahead, retries the source every 30 seconds when it fails.
+ *
+ * <p>The remote controls the same engine: {@link #showNext()} / {@link #showPrevious()}
+ * step through the photos that were already shown and then continue with new ones,
+ * {@link #togglePause()} stops the timer and shows the pause badge.
  */
 public final class SlideshowEngine {
 
@@ -41,13 +46,18 @@ public final class SlideshowEngine {
     private ExecutorService io;
     private PhotoSource source;
     private PhotoDecoder decoder;
-    private Playlist<PhotoRef> playlist;
+    private SlideHistory<PhotoRef> history;
 
     private PhotoDecoder.Frame pending;
+    private PhotoRef pendingRef;
+    private PhotoRef queuedPresent;
+    private PhotoRef lastFailedRef;
+
     private boolean decoding;
-    private boolean waitingForAdvance;
     private boolean shownAnything;
     private boolean running;
+    private boolean paused;
+    private boolean sourceBroken;
     private int failures;
     private int intervalMs;
 
@@ -65,15 +75,21 @@ public final class SlideshowEngine {
         }
         running = true;
         shownAnything = false;
+        paused = false;
+        sourceBroken = false;
         failures = 0;
-        waitingForAdvance = false;
         decoding = false;
+        pending = null;
+        pendingRef = null;
+        queuedPresent = null;
+        lastFailedRef = null;
 
         Prefs prefs = Prefs.get(context);
         intervalMs = prefs.intervalSeconds() * 1000;
         view.setTransitionMs(TRANSITION_MS);
         view.setClockVisible(prefs.clock());
         view.setPhotoInfoVisible(prefs.photoInfo());
+        view.setPaused(false);
         cache = new ScaledCache(context);
         io = Executors.newSingleThreadExecutor(runnable -> {
             Thread thread = new Thread(runnable, "slideshow-io");
@@ -91,20 +107,66 @@ public final class SlideshowEngine {
 
     public void stop() {
         running = false;
+        paused = false;
         main.removeCallbacksAndMessages(null);
-        if (pending != null) {
-            pending.recycle();
-            pending = null;
-        }
+        queuedPresent = null;
+        recyclePending();
         releaseSource();
         if (io != null) {
             io.shutdownNow();
             io = null;
         }
         if (view != null) {
+            view.setPaused(false);
             view.clear();
         }
         Diag.i(TAG, "stopped");
+    }
+
+    // ------------------------------------------------------------- remote keys
+
+    /** Right arrow: the next photo, shown for the configured interval. */
+    public void showNext() {
+        if (!running || history == null) {
+            return;
+        }
+        Diag.i(TAG, "next (remote)");
+        stepForward();
+    }
+
+    /** Left arrow: the photo that was shown before the current one. */
+    public void showPrevious() {
+        if (!running || history == null) {
+            return;
+        }
+        PhotoRef ref = history.backTarget();
+        if (ref == null) {
+            scheduleAdvance();
+            return;
+        }
+        Diag.i(TAG, "previous (remote)");
+        history.commitBack();
+        requestPresent(ref);
+    }
+
+    /** Down arrow: freeze the slideshow and show the pause badge, or resume it. */
+    public void togglePause() {
+        if (!running) {
+            return;
+        }
+        paused = !paused;
+        view.setPaused(paused);
+        Diag.i(TAG, paused ? "paused (remote)" : "resumed (remote)");
+        if (paused) {
+            main.removeCallbacks(advanceRunnable);
+        } else {
+            scheduleAdvance();
+            preload();
+        }
+    }
+
+    public boolean isPaused() {
+        return paused;
     }
 
     // ------------------------------------------------------------------ source
@@ -153,8 +215,11 @@ public final class SlideshowEngine {
         }
         releaseSource();
         source = listed;
+        sourceBroken = false;
+        recyclePending();
         Prefs prefs = Prefs.get(context);
-        playlist = new Playlist<>(photos, prefs.shuffle(), new Random());
+        Playlist<PhotoRef> playlist = new Playlist<>(photos, prefs.shuffle(), new Random());
+        history = new SlideHistory<>(playlist);
         if (photos.isEmpty()) {
             onSourceError(context.getString(R.string.err_no_files), null);
             return;
@@ -164,7 +229,7 @@ public final class SlideshowEngine {
                 + prefs.shuffle());
         ensureDecoder();
         view.hideMessage();
-        preloadNext();
+        stepForward();
     }
 
     private void releaseSource() {
@@ -190,15 +255,73 @@ public final class SlideshowEngine {
         }
     }
 
-    private void preloadNext() {
-        if (!running || decoding || waitingForAdvance || pending != null) {
-            return;
+    /**
+     * Moves the history one photo forward and shows it. Returns {@code false} when
+     * the source has no photo to offer.
+     */
+    private boolean stepForward() {
+        if (history == null) {
+            return false;
         }
-        if (source == null || playlist == null || decoder == null || io == null) {
-            return;
-        }
-        final PhotoRef ref = playlist.next();
+        PhotoRef ref = nextTarget();
         if (ref == null) {
+            return false;
+        }
+        history.commitForward();
+        requestPresent(ref);
+        return true;
+    }
+
+    /** Forward target, skipping a photo that just failed to decode. */
+    private PhotoRef nextTarget() {
+        if (history == null) {
+            return null;
+        }
+        PhotoRef ref = history.forwardTarget();
+        int guard = 0;
+        while (ref != null && lastFailedRef != null && ref.id.equals(lastFailedRef.id) && guard++ < 4) {
+            history.commitForward();
+            ref = history.forwardTarget();
+        }
+        return ref;
+    }
+
+    private void requestPresent(PhotoRef ref) {
+        if (ref == null) {
+            return;
+        }
+        if (pending != null && pendingRef != null && pendingRef.id.equals(ref.id)) {
+            PhotoDecoder.Frame frame = pending;
+            pending = null;
+            pendingRef = null;
+            present(frame);
+            return;
+        }
+        recyclePending();
+        queuedPresent = ref;
+        if (!decoding) {
+            PhotoRef next = queuedPresent;
+            queuedPresent = null;
+            startDecode(next);
+        }
+    }
+
+    private void preload() {
+        if (!running || paused || decoding || queuedPresent != null || pending != null || sourceBroken) {
+            return;
+        }
+        if (source == null || decoder == null || io == null) {
+            return;
+        }
+        PhotoRef ref = nextTarget();
+        if (ref == null) {
+            return;
+        }
+        startDecode(ref);
+    }
+
+    private void startDecode(PhotoRef ref) {
+        if (ref == null || source == null || decoder == null || io == null) {
             return;
         }
         final PhotoSource currentSource = source;
@@ -222,57 +345,98 @@ public final class SlideshowEngine {
 
     private void onFrame(PhotoRef ref, PhotoDecoder.Frame frame) {
         decoding = false;
-        if (!running) {
-            if (frame != null) {
+        if (!running || sourceBroken) {
+            recycle(frame);
+            return;
+        }
+
+        if (queuedPresent != null) {
+            PhotoRef wanted = queuedPresent;
+            queuedPresent = null;
+            if (frame != null && !ref.id.equals(wanted.id)) {
                 frame.recycle();
+                frame = null;
+            }
+            if (frame != null) {
+                failures = 0;
+                lastFailedRef = null;
+                present(frame);
+            } else {
+                startDecode(wanted);
             }
             return;
         }
+
         if (frame == null) {
             failures++;
+            lastFailedRef = ref;
+            Diag.w(TAG, "cannot decode " + ref.name + " (" + failures + "/" + MAX_CONSECUTIVE_FAILURES + ")");
             if (failures >= MAX_CONSECUTIVE_FAILURES) {
                 onSourceError(context.getString(R.string.err_source_unavailable), ref.name);
                 return;
             }
-            preloadNext();
+            // skip the broken photo: the playlist cursor already moved past it
+            if (history != null) {
+                PhotoRef forward = history.forwardTarget();
+                if (forward != null && forward.id.equals(ref.id)) {
+                    history.commitForward();
+                }
+            }
+            preload();
             return;
         }
+
         failures = 0;
-        if (waitingForAdvance || !shownAnything) {
-            waitingForAdvance = false;
-            presentAndContinue(frame);
-        } else {
-            if (pending != null) {
-                pending.recycle();
-            }
+        PhotoRef forward = history == null ? null : history.forwardTarget();
+        if (forward != null && ref.id.equals(forward.id)) {
+            recyclePending();
             pending = frame;
+            pendingRef = ref;
+        } else {
+            // the user moved somewhere else while this photo was loading
+            frame.recycle();
+            preload();
         }
     }
 
-    private void presentAndContinue(PhotoDecoder.Frame frame) {
+    private void present(PhotoDecoder.Frame frame) {
         view.hideMessage();
         view.showFrame(frame.main, frame.blur, frame.meta, shownAnything);
         shownAnything = true;
         scheduleAdvance();
-        preloadNext();
+        preload();
     }
 
     private void scheduleAdvance() {
         main.removeCallbacks(advanceRunnable);
+        if (!running || paused) {
+            return;
+        }
         main.postDelayed(advanceRunnable, Math.max(1000, intervalMs));
     }
 
     private void advance() {
-        if (!running) {
+        if (!running || paused) {
             return;
         }
+        if (!stepForward()) {
+            // nothing to show right now (empty source or everything failed)
+            main.removeCallbacks(advanceRunnable);
+            main.postDelayed(advanceRunnable, 10_000L);
+        }
+    }
+
+    private void recyclePending() {
         if (pending != null) {
-            PhotoDecoder.Frame frame = pending;
+            pending.recycle();
             pending = null;
-            presentAndContinue(frame);
-        } else {
-            // still downloading the next photo: show it as soon as it is ready
-            waitingForAdvance = true;
+        }
+        pendingRef = null;
+    }
+
+    private static void recycle(PhotoDecoder.Frame frame) {
+        if (frame != null) {
+            frame.recycle();
         }
     }
 
@@ -282,11 +446,9 @@ public final class SlideshowEngine {
         if (!running) {
             return;
         }
-        waitingForAdvance = false;
-        if (pending != null) {
-            pending.recycle();
-            pending = null;
-        }
+        sourceBroken = true;
+        queuedPresent = null;
+        recyclePending();
         String reason = message;
         if (detail != null && !detail.isEmpty() && !detail.equals(message)) {
             reason = message + "\n" + detail;

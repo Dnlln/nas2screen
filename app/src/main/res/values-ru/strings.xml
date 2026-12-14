@@ -69,6 +69,7 @@
     <!-- preview -->
     <string name="preview">Предпросмотр</string>
     <string name="preview_hint">МЕНЮ — настройки · НАЗАД — выход</string>
+    <string name="controls_hint">← → листать · ↓ пауза · НАЗАД выход</string>
     <string name="nav_hint">Перемещение — крестовина D-pad, выбор — ОК</string>
 
     <!-- errors -->
