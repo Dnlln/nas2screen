@@ -4,7 +4,7 @@
 телевизоре/USB-накопителе. Рассчитан на 4K-телевизоры Xiaomi TV A2 55"/43"
 (L55M7-EARU, L43M7-EARU), минимальная версия — Android TV 9 (API 28).
 
-**Скачать APK:** [nas2screen-1.2.0-release.apk](https://github.com/Dnlln/nas2screen/releases/download/v1.2.0/nas2screen-1.2.0-release.apk)
+**Скачать APK:** [nas2screen-1.2.1-release.apk](https://github.com/Dnlln/nas2screen/releases/download/v1.2.1/nas2screen-1.2.1-release.apk)
 — подписан, `minSdk 28`, `targetSdk 34` ([все релизы](https://github.com/Dnlln/nas2screen/releases))
 
 ![Экран заставки](docs/screenshot-slideshow.png)
@@ -56,7 +56,7 @@
 
    ```powershell
    adb connect 192.168.88.XX:5555
-   adb install -r nas2screen-1.2.0-release.apk
+   adb install -r nas2screen-1.2.1-release.apk
    ```
 
    (`adb.exe` есть в `.android-sdk\platform-tools\`. Файл APK — из
@@ -173,7 +173,7 @@ powershell -ExecutionPolicy Bypass -File tools\setup_sdk.ps1
 powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Tasks test
 ```
 
-43 теста на JVM:
+46 тестов на JVM:
 
 - `SmbPathTest` (9) — разбор адресов: UNC, `smb://`, порт, слэши, неполные данные;
 - `PlaylistTest` (5) — последовательность, перемешивание без повторов подряд,
@@ -181,6 +181,9 @@ powershell -ExecutionPolicy Bypass -File tools\build_apk.ps1 -Tasks test
 - `SlideHistoryTest` (7) — навигация с пульта: вперёд/назад, возврат к тому же
   фото, переход через границу истории, ограничение истории, сохранение
   перемешивания;
+- `SlideshowEngineNavigationTest` (3, Robolectric) — движок целиком с подменённым
+  декодером: «назад» действительно показывает предыдущий кадр (регрессия 1.2.1),
+  «вперёд» возвращает то же фото, навигация работает на паузе;
 - `PhotoFilterTest` (5) — какие расширения считаются фото, какие папки пропускать;
 - `PhotoMetaTest` (6) — разбор EXIF-даты, формат «1 августа 2026» / «1 August
   2026», склейка марки и модели, сериализация подписи в кэш;
@@ -252,6 +255,14 @@ tools/                          сборка, проверка APK, иконки
   ошибка показывается в настройках.
 
 ## Изменения
+
+**1.2.1**
+
+- исправлено: кнопка «влево» сдвигала историю, но не показывала предыдущий кадр —
+  декодированный кадр отбрасывался, потому что движок считал нужным только
+  «следующий»; теперь у показа есть явная цель, и «назад» срабатывает сразу;
+- добавлен `SlideshowEngineNavigationTest` — регрессия на навигацию движка
+  (назад/вперёд/на паузе), тестов стало 46.
 
 **1.2.0**
 

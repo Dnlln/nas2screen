@@ -45,6 +45,11 @@ public final class PhotoDecoder {
             this.meta = meta == null ? PhotoMeta.EMPTY : meta;
         }
 
+        /** Builds a frame outside the decoder (tests, diagnostics). */
+        public static Frame of(PhotoRef ref, Bitmap main, Bitmap blur, PhotoMeta meta) {
+            return new Frame(ref, main, blur, meta);
+        }
+
         public long bytes() {
             long total = 0;
             if (main != null) {

@@ -27,11 +27,20 @@ import java.util.concurrent.Executors;
  * Runs the infinite slideshow: keeps at most two decoded frames in memory, one
  * photo preloaded ahead, retries the source every 30 seconds when it fails.
  *
+ * <p>Exactly one photo at a time is requested for display ({@link #presentTarget}).
+ * A decode that finishes for a different photo is thrown away, so stepping back
+ * always shows the requested frame instead of silently buffering it.
+ *
  * <p>The remote controls the same engine: {@link #showNext()} / {@link #showPrevious()}
  * step through the photos that were already shown and then continue with new ones,
  * {@link #togglePause()} stops the timer and shows the pause badge.
  */
 public final class SlideshowEngine {
+
+    /** Decodes one photo; swapped in tests so navigation can be verified without files. */
+    interface FrameLoader {
+        PhotoDecoder.Frame load(PhotoSource source, PhotoRef ref) throws SourceException;
+    }
 
     private static final String TAG = "Slideshow";
     private static final long RETRY_DELAY_MS = 30_000L;
@@ -40,6 +49,7 @@ public final class SlideshowEngine {
 
     private final Context context;
     private final ScreenView view;
+    private final FrameLoader loader;
     private final Handler main = new Handler(Looper.getMainLooper());
 
     private ScaledCache cache;
@@ -50,8 +60,10 @@ public final class SlideshowEngine {
 
     private PhotoDecoder.Frame pending;
     private PhotoRef pendingRef;
-    private PhotoRef queuedPresent;
+    /** Photo that must be shown as soon as its frame is decoded. */
+    private PhotoRef presentTarget;
     private PhotoRef lastFailedRef;
+    private PhotoRef displayedRef;
 
     private boolean decoding;
     private boolean shownAnything;
@@ -65,8 +77,13 @@ public final class SlideshowEngine {
     private final Runnable retryRunnable = this::retry;
 
     public SlideshowEngine(Context context, ScreenView view) {
+        this(context, view, null);
+    }
+
+    SlideshowEngine(Context context, ScreenView view, FrameLoader loader) {
         this.context = context.getApplicationContext();
         this.view = view;
+        this.loader = loader != null ? loader : this::decodeFrame;
     }
 
     public void start() {
@@ -81,7 +98,8 @@ public final class SlideshowEngine {
         decoding = false;
         pending = null;
         pendingRef = null;
-        queuedPresent = null;
+        presentTarget = null;
+        displayedRef = null;
         lastFailedRef = null;
 
         Prefs prefs = Prefs.get(context);
@@ -109,7 +127,8 @@ public final class SlideshowEngine {
         running = false;
         paused = false;
         main.removeCallbacksAndMessages(null);
-        queuedPresent = null;
+        presentTarget = null;
+        displayedRef = null;
         recyclePending();
         releaseSource();
         if (io != null) {
@@ -146,7 +165,7 @@ public final class SlideshowEngine {
         }
         Diag.i(TAG, "previous (remote)");
         history.commitBack();
-        requestPresent(ref);
+        presentRequest(ref);
     }
 
     /** Down arrow: freeze the slideshow and show the pause badge, or resume it. */
@@ -167,6 +186,11 @@ public final class SlideshowEngine {
 
     public boolean isPaused() {
         return paused;
+    }
+
+    /** Photo currently on screen, for diagnostics and tests. */
+    PhotoRef currentRef() {
+        return displayedRef;
     }
 
     // ------------------------------------------------------------------ source
@@ -255,6 +279,14 @@ public final class SlideshowEngine {
         }
     }
 
+    private PhotoDecoder.Frame decodeFrame(PhotoSource source, PhotoRef ref) throws SourceException {
+        PhotoDecoder current = decoder;
+        if (current == null) {
+            throw new SourceException(SourceException.Reason.IO, "decoder is not ready");
+        }
+        return current.decode(source, ref);
+    }
+
     /**
      * Moves the history one photo forward and shows it. Returns {@code false} when
      * the source has no photo to offer.
@@ -268,7 +300,7 @@ public final class SlideshowEngine {
             return false;
         }
         history.commitForward();
-        requestPresent(ref);
+        presentRequest(ref);
         return true;
     }
 
@@ -286,7 +318,11 @@ public final class SlideshowEngine {
         return ref;
     }
 
-    private void requestPresent(PhotoRef ref) {
+    /**
+     * Asks for {@code ref} to be shown. Uses the preloaded frame when it is the
+     * right one, otherwise decodes exactly this photo and presents it on arrival.
+     */
+    private void presentRequest(PhotoRef ref) {
         if (ref == null) {
             return;
         }
@@ -294,20 +330,19 @@ public final class SlideshowEngine {
             PhotoDecoder.Frame frame = pending;
             pending = null;
             pendingRef = null;
+            presentTarget = null;
             present(frame);
             return;
         }
         recyclePending();
-        queuedPresent = ref;
+        presentTarget = ref;
         if (!decoding) {
-            PhotoRef next = queuedPresent;
-            queuedPresent = null;
-            startDecode(next);
+            startDecode(ref);
         }
     }
 
     private void preload() {
-        if (!running || paused || decoding || queuedPresent != null || pending != null || sourceBroken) {
+        if (!running || paused || decoding || presentTarget != null || pending != null || sourceBroken) {
             return;
         }
         if (source == null || decoder == null || io == null) {
@@ -321,16 +356,16 @@ public final class SlideshowEngine {
     }
 
     private void startDecode(PhotoRef ref) {
-        if (ref == null || source == null || decoder == null || io == null) {
+        if (ref == null || source == null || io == null) {
             return;
         }
         final PhotoSource currentSource = source;
-        final PhotoDecoder currentDecoder = decoder;
+        final FrameLoader currentLoader = loader;
         decoding = true;
         io.execute(() -> {
             PhotoDecoder.Frame frame = null;
             try {
-                frame = currentDecoder.decode(currentSource, ref);
+                frame = currentLoader.load(currentSource, ref);
             } catch (SourceException e) {
                 Diag.w(TAG, "skip " + ref.name + ": " + e.getMessage());
             } catch (OutOfMemoryError e) {
@@ -350,39 +385,28 @@ public final class SlideshowEngine {
             return;
         }
 
-        if (queuedPresent != null) {
-            PhotoRef wanted = queuedPresent;
-            queuedPresent = null;
-            if (frame != null && !ref.id.equals(wanted.id)) {
-                frame.recycle();
-                frame = null;
-            }
-            if (frame != null) {
+        // A photo is waiting to be shown: show it, or keep asking for exactly it.
+        if (presentTarget != null) {
+            boolean wanted = ref.id.equals(presentTarget.id);
+            if (frame != null && wanted) {
+                presentTarget = null;
                 failures = 0;
                 lastFailedRef = null;
                 present(frame);
+                return;
+            }
+            recycle(frame);
+            if (wanted) {
+                presentTarget = null;
+                onPresentFailure(ref);
             } else {
-                startDecode(wanted);
+                startDecode(presentTarget);
             }
             return;
         }
 
         if (frame == null) {
-            failures++;
-            lastFailedRef = ref;
-            Diag.w(TAG, "cannot decode " + ref.name + " (" + failures + "/" + MAX_CONSECUTIVE_FAILURES + ")");
-            if (failures >= MAX_CONSECUTIVE_FAILURES) {
-                onSourceError(context.getString(R.string.err_source_unavailable), ref.name);
-                return;
-            }
-            // skip the broken photo: the playlist cursor already moved past it
-            if (history != null) {
-                PhotoRef forward = history.forwardTarget();
-                if (forward != null && forward.id.equals(ref.id)) {
-                    history.commitForward();
-                }
-            }
-            preload();
+            onPreloadFailure(ref);
             return;
         }
 
@@ -400,6 +424,7 @@ public final class SlideshowEngine {
     }
 
     private void present(PhotoDecoder.Frame frame) {
+        displayedRef = frame.ref;
         view.hideMessage();
         view.showFrame(frame.main, frame.blur, frame.meta, shownAnything);
         shownAnything = true;
@@ -440,14 +465,50 @@ public final class SlideshowEngine {
         }
     }
 
-    // ------------------------------------------------------------------- error
+    // ------------------------------------------------------------------ errors
+
+    private void onPresentFailure(PhotoRef failed) {
+        failures++;
+        lastFailedRef = failed;
+        Diag.w(TAG, "cannot show " + failed.name + " (" + failures + "/" + MAX_CONSECUTIVE_FAILURES + ")");
+        if (failures >= MAX_CONSECUTIVE_FAILURES) {
+            onSourceError(context.getString(R.string.err_source_unavailable), failed.name);
+            return;
+        }
+        PhotoRef ref = nextTarget();
+        if (ref == null) {
+            preload();
+            return;
+        }
+        if (history != null) {
+            history.commitForward();
+        }
+        presentRequest(ref);
+    }
+
+    private void onPreloadFailure(PhotoRef failed) {
+        failures++;
+        lastFailedRef = failed;
+        Diag.w(TAG, "cannot decode " + failed.name + " (" + failures + "/" + MAX_CONSECUTIVE_FAILURES + ")");
+        if (failures >= MAX_CONSECUTIVE_FAILURES) {
+            onSourceError(context.getString(R.string.err_source_unavailable), failed.name);
+            return;
+        }
+        if (history != null) {
+            PhotoRef forward = history.forwardTarget();
+            if (forward != null && forward.id.equals(failed.id)) {
+                history.commitForward();
+            }
+        }
+        preload();
+    }
 
     private void onSourceError(String message, String detail) {
         if (!running) {
             return;
         }
         sourceBroken = true;
-        queuedPresent = null;
+        presentTarget = null;
         recyclePending();
         String reason = message;
         if (detail != null && !detail.isEmpty() && !detail.equals(message)) {
